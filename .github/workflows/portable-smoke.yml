@@ -1,0 +1,131 @@
+name: Portable launch verification
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/portable-smoke.yml]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15-intel, macos-15]
+        batch: [0, 1, 2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify published ZIPs and open JavaFX windows
+        shell: bash
+        env:
+          BATCH: ${{ matrix.batch }}
+        run: |
+          cat > StageProbe.java <<'JAVA'
+          import java.nio.file.*;
+          import java.util.List;
+          public class StageProbe {
+              public static void premain(String file) {
+                  var worker = new Thread(() -> {
+                      for (;;) try {
+                          Thread.sleep(500);
+                          var platform = Class.forName("javafx.application.Platform");
+                          platform.getMethod("runLater", Runnable.class).invoke(null, (Runnable) () -> {
+                              try {
+                                  var window = Class.forName("javafx.stage.Window");
+                                  var stage = Class.forName("javafx.stage.Stage");
+                                  for (var item : (List<?>) window.getMethod("getWindows").invoke(null)) {
+                                      if (!stage.isInstance(item) || !(boolean) window.getMethod("isShowing").invoke(item)) continue;
+                                      var title = (String) stage.getMethod("getTitle").invoke(item);
+                                      if (title == null || title.isBlank() || title.matches("(?i).*(error|exception|failed).*")) continue;
+                                      if (window.getMethod("getScene").invoke(item) != null) Files.writeString(Path.of(file), title);
+                                  }
+                              } catch (Exception e) { e.printStackTrace(); }
+                          });
+                      } catch (InterruptedException e) { return; }
+                        catch (ReflectiveOperationException e) { /* Toolkit not started yet. */ }
+                  });
+                  worker.setDaemon(true);
+                  worker.start();
+              }
+          }
+          JAVA
+          javac StageProbe.java
+          printf 'Premain-Class: StageProbe\n' > manifest.txt
+          jar cfm probe.jar manifest.txt StageProbe.class
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, os, platform, signal, subprocess, tempfile, time, zipfile
+          apps = 'BEAccounting BEAppDesigner BECatalog BEClassCommandDesigner BECoach BECodeFormatter BEDataExport BEDataImport BEDatabaseDesigner BEDeveloperWorkspace BEPublisher BEUltimateFiler BEVideoProject BEWargame BEWoodworkingDesigner'.split()
+          url = 'https://github.com/lukeplemmons/BestEffortSoftware-Downloads/releases/download/v2026.11.30-portable-preview.1/'
+          agent = Path('probe.jar').resolve()
+          win = os.name == 'nt'
+          print(platform.platform(), platform.machine(), flush=True)
+          subprocess.run(['java','-version'],check=True)
+          def get(name, path):
+              subprocess.run(['curl','-fsSL','--retry','3','--max-time','240',url+name,'-o',str(path)],check=True)
+          get('PORTABLE-SHA256SUMS',Path('sums.txt'))
+          sums = {name:digest for digest,name in (line.split() for line in Path('sums.txt').read_text().splitlines())}
+          failed = []
+          for app in apps[int(os.environ['BATCH'])::3]:
+              name = app+'-portable-2026-11-30'
+              try:
+                  with tempfile.TemporaryDirectory(prefix='BE Portable ') as tmp:
+                      root = Path(tmp)
+                      file = root/'app.zip'
+                      get(name+'.zip',file)
+                      with file.open('rb') as data:
+                          assert hashlib.file_digest(data,'sha256').hexdigest()==sums[name+'.zip']
+                      with zipfile.ZipFile(file) as z:
+                          z.extractall(root)
+                      launch = ['cmd.exe','/d','/c','launch.cmd'] if win else ['bash','launch.sh']
+                      home = root/'Fresh Home'
+                      home.mkdir()
+                      env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(home/'local'), APPDATA=str(home/'roaming'), BE_PORTABLE_DATA_HOME=str(home/'data'))
+                      env['JDK_JAVA_OPTIONS'] = '-Duser.home="'+str(home)+'"'
+                      check = subprocess.run([*launch,'--check'],cwd=root/name,env=env,capture_output=True,text=True,timeout=30)
+                      print('ORIGINAL',app,check.returncode,flush=True)
+                      if check.returncode and (not win or 'InvalidPathException' not in check.stderr):
+                          raise RuntimeError(check.stdout+check.stderr)
+                      appdir = root/name
+                      source = appdir/'PortableLauncher.java'
+                      text = source.read_text()
+                      old = 'base.resolve("lib/*").toString()'
+                      assert text.count(old) == 1
+                      source.write_text(text.replace(old,'base.resolve("lib") + File.separator + "*"'))
+                      classes = root/'classes'
+                      classes.mkdir()
+                      subprocess.run(['javac','--release','17','-d',str(classes),str(source)],check=True)
+                      subprocess.run(['jar','cf',str(appdir/'launcher.jar'),'-C',str(classes),'.'],check=True)
+                      subprocess.run([*launch,'--check'],cwd=appdir,env=env,check=True,timeout=30)
+                      marker = root/'window.txt'
+                      env['JDK_JAVA_OPTIONS'] += ' "-javaagent:'+str(agent)+'='+str(marker)+'"'
+                      log_path = root/'launch.log'
+                      with log_path.open('w') as out:
+                          child = subprocess.Popen(launch,cwd=root/name,env=env,stdout=out,stderr=subprocess.STDOUT,start_new_session=not win)
+                          try:
+                              end = time.monotonic()+65
+                              while time.monotonic()<end and child.poll() is None:
+                                  if marker.exists() and marker.stat().st_size:
+                                      time.sleep(2)
+                                      if child.poll() is None: break
+                                  time.sleep(.5)
+                              else:
+                                  raise RuntimeError('No sustained JavaFX window; exit '+str(child.poll())+'\n'+log_path.read_text(errors='replace')[-6000:])
+                              print('PASS',app,marker.read_text(),flush=True)
+                          finally:
+                              if win:
+                                  subprocess.run(['taskkill','/pid',str(child.pid),'/t','/f'],capture_output=True)
+                              else:
+                                  try: os.killpg(child.pid,signal.SIGTERM)
+                                  except ProcessLookupError: pass
+                              try: child.wait(timeout=10)
+                              except subprocess.TimeoutExpired: child.kill(); child.wait()
+              except Exception as error:
+                  failed.append(app)
+                  print('FAIL',app,repr(error),flush=True)
+          if failed: raise SystemExit('Launch failures: '+', '.join(failed))
+          PY
