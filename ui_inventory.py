@@ -46,6 +46,8 @@ def inventory(name, root, sums):
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), APPDATA=str(home/"roaming"),
                LOCALAPPDATA=str(home/"local"), BE_PORTABLE_DATA_HOME=str(home/"state"))
     env["JDK_JAVA_OPTIONS"] = f'"-Duser.home={home}" "-javaagent:{agent}={marker}"'
+    if os.getenv("BE_RUN_UI_ACTIONS") == "1":
+        env["JDK_JAVA_OPTIONS"] += f" -Dbe.test.app={name}"
     log = root / "app.log"
     with log.open("w") as console:
         child = subprocess.Popen(launch, cwd=app, env=env, stdout=console,
@@ -58,7 +60,7 @@ def inventory(name, root, sums):
                     print(f"UI INVENTORY {name}\n{report}\nEND UI INVENTORY {name}", flush=True)
                     return
                 time.sleep(.5)
-            raise RuntimeError(log.read_text(encoding="utf-8", errors="replace")[-3000:])
+            raise RuntimeError("Control evidence was not produced. " + log.read_text(encoding="utf-8", errors="replace")[-2400:])
         finally:
             if WIN:
                 subprocess.run(["taskkill", "/pid", str(child.pid), "/t", "/f"], capture_output=True)
@@ -74,6 +76,7 @@ def inventory(name, root, sums):
                 child.wait(timeout=10)
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     failed = []
     with tempfile.TemporaryDirectory(prefix="BE Desktop UI ", ignore_cleanup_errors=True) as folder:
         root = Path(folder)
