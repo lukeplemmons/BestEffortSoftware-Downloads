@@ -1,0 +1,28 @@
+name: Portable workflow fixes
+on:
+  workflow_dispatch:
+  push:
+    branches: [verify-portable-workflows-20261130]
+    paths: [.github/workflows/portable-retest.yml]
+permissions:
+  contents: read
+jobs:
+  workflows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify downloaded app workflows
+        shell: bash
+        run: python retest.py
