@@ -1,0 +1,28 @@
+name: Portable UI interactions
+on:
+  push:
+    branches: [verify-portable-ui-20261201]
+    paths: [.github/workflows/portable-ui-actions.yml]
+permissions:
+  contents: read
+jobs:
+  controls:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15-intel, macos-15]
+        batch: [0, 1, 2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - env:
+          BE_RUN_UI_ACTIONS: '1'
+        run: python ui_inventory.py ${{ matrix.batch }}
