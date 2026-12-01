@@ -12,6 +12,16 @@ public class UiProbe {
         } catch (ClassNotFoundException | LinkageError unavailable) {
             return; // Outer bootstrap JVM
         }
+        try {
+            Class.forName("FxInventory").getMethod("start", String.class).invoke(null, output);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+}
+
+class FxInventory {
+    public static void start(String output) {
         Thread probe = new Thread(() -> {
             for (;;) {
                 try {
