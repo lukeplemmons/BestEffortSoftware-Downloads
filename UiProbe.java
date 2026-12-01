@@ -60,6 +60,69 @@ class FxInventory {
     private static List<String> before;
     private static long started;
     private static boolean complete;
+    private static boolean submitted;
+    private static boolean selectedSql;
+    private static final String FIXTURE_ITEM = "Portable UI verification item";
+    private static final String FIXTURE_TABLE = "portable_ui_fixture";
+
+    private static <T> List<T> nodes(Node node, Class<T> type) {
+        var found = new ArrayList<T>();
+        if (type.isInstance(node)) found.add(type.cast(node));
+        if (node instanceof Parent parent)
+            for (var child : parent.getChildrenUnmodifiable()) found.addAll(nodes(child, type));
+        return found;
+    }
+
+    private static boolean finishForm(String app, List<Stage> windows) {
+        boolean catalog = app.equals("BECatalog");
+        if (!submitted) {
+            String title = catalog ? "Add catalog item" : "Add Table";
+            for (Stage stage : windows) {
+                if (!stage.getTitle().equals(title)
+                        || !(stage.getScene().getRoot() instanceof DialogPane dialog)) continue;
+                TextField field;
+                if (catalog) {
+                    field = nodes(dialog, javafx.scene.layout.GridPane.class).stream()
+                        .flatMap(grid -> grid.getChildren().stream())
+                        .filter(node -> node instanceof TextField
+                            && Integer.valueOf(1).equals(javafx.scene.layout.GridPane.getColumnIndex(node))
+                            && (javafx.scene.layout.GridPane.getRowIndex(node) == null
+                                || javafx.scene.layout.GridPane.getRowIndex(node) == 0))
+                        .map(TextField.class::cast).findFirst().orElseThrow();
+                } else {
+                    field = nodes(dialog, TextField.class).getFirst();
+                }
+                field.setText(catalog ? FIXTURE_ITEM : FIXTURE_TABLE);
+                var button = (ButtonBase) dialog.lookupButton(ButtonType.OK);
+                if (button.isDisabled()) return false;
+                submitted = true;
+                button.fire();
+                return false;
+            }
+        } else {
+            for (Stage stage : windows) {
+                Parent root = stage.getScene().getRoot();
+                if (catalog) {
+                    for (var table : nodes(root, TableView.class)) {
+                        if (table.getItems().toString().contains(FIXTURE_ITEM)) return true;
+                    }
+                } else {
+                    if (!selectedSql) {
+                        Runnable navigate = find(root, new Action("tab", "SQL Preview"));
+                        if (navigate != null) {
+                            navigate.run();
+                            complete = false;
+                            selectedSql = true;
+                        }
+                    }
+                    for (var text : nodes(root, TextArea.class)) {
+                        if (text.getText().contains("CREATE TABLE \"" + FIXTURE_TABLE + "\"")) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
 
     private static String label(String value) {
         return value == null ? "" : value.replace("_", "").replace("…", "").strip();
@@ -134,8 +197,10 @@ class FxInventory {
         if (lines.size() < 3) return;
         String app = System.getProperty("be.test.app");
         if (app != null) {
+            boolean form = Boolean.getBoolean("be.test.form");
             if (action == null) {
-                Action requested = ACTIONS.get(app);
+                Action requested = form && app.equals("BEDatabaseDesigner")
+                        ? new Action("button", "Add Table") : ACTIONS.get(app);
                 if (requested == null) throw new IllegalArgumentException(app);
                 for (Stage stage : windows) {
                     Runnable operation = find(stage.getScene().getRoot(), requested);
@@ -148,7 +213,11 @@ class FxInventory {
                 }
                 return;
             }
-            if (!complete && !lines.equals(before)
+            if (form) {
+                if (!finishForm(app, windows)) return;
+                lines.addFirst("UI FORM PASS " + app + ": " + (app.equals("BECatalog")
+                        ? "created item and verified it in the catalog table" : "created a table and verified the SQL preview"));
+            } else if (!complete && !lines.equals(before)
                     && System.nanoTime() - started > 800_000_000L) {
                 if (action.kind().equals("menu") || action.name().equals("Preflight")
                         || action.name().equals("Daily to-do window")) {
@@ -158,8 +227,10 @@ class FxInventory {
                     complete = lines.stream().anyMatch(l -> l.startsWith(expected) && !before.contains(l));
                 }
             }
-            if (!complete) return;
-            lines.addFirst("UI ACTION PASS " + app + ": " + action.name());
+            if (!form) {
+                if (!complete) return;
+                lines.addFirst("UI ACTION PASS " + app + ": " + action.name());
+            }
         }
         try {
             Files.writeString(target, String.join("\n", lines) + "\n");

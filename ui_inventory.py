@@ -48,6 +48,8 @@ def inventory(name, root, sums):
     env["JDK_JAVA_OPTIONS"] = f'"-Duser.home={home}" "-javaagent:{agent}={marker}"'
     if os.getenv("BE_RUN_UI_ACTIONS") == "1":
         env["JDK_JAVA_OPTIONS"] += f" -Dbe.test.app={name}"
+    if os.getenv("BE_RUN_UI_FORMS") == "1":
+        env["JDK_JAVA_OPTIONS"] += " -Dbe.test.form=true"
     log = root / "app.log"
     with log.open("w") as console:
         child = subprocess.Popen(launch, cwd=app, env=env, stdout=console,
@@ -86,7 +88,7 @@ def main():
             download(revision, filename, root / filename)
             sums[revision] = {name: digest for digest, name in (
                 line.split() for line in (root / filename).read_text().splitlines())}
-        for name in APPS[int(sys.argv[1])::3]:
+        for name in (sys.argv[2:] or APPS[int(sys.argv[1])::3]):
             try:
                 with tempfile.TemporaryDirectory(dir=root, ignore_cleanup_errors=True) as scratch:
                     inventory(name, Path(scratch), sums)
