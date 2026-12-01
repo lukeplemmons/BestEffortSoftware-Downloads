@@ -43,7 +43,7 @@ class FxInventory {
         Map.entry("BEAccounting", new Action("button", "General Journal")),
         Map.entry("BEAppDesigner", new Action("menu", "Preview Application")),
         Map.entry("BECatalog", new Action("menu", "Add item")),
-        Map.entry("BEClassCommandDesigner", new Action("tab", "Variables")),
+        Map.entry("BEClassCommandDesigner", new Action("button", "Class and Method")),
         Map.entry("BECoach", new Action("button", "Roster")),
         Map.entry("BECodeFormatter", new Action("tab", "Comment settings")),
         Map.entry("BEDataExport", new Action("tab", "Runtime data")),
@@ -75,8 +75,9 @@ class FxInventory {
 
     private static boolean finishForm(String app, List<Stage> windows) {
         boolean catalog = app.equals("BECatalog");
+        boolean command = app.equals("BEClassCommandDesigner");
         if (!submitted) {
-            String title = catalog ? "Add catalog item" : "Add Table";
+            String title = catalog ? "Add catalog item" : command ? "Class and Method" : "Add Table";
             for (Stage stage : windows) {
                 if (!stage.getTitle().equals(title)
                         || !(stage.getScene().getRoot() instanceof DialogPane dialog)) continue;
@@ -92,7 +93,7 @@ class FxInventory {
                 } else {
                     field = nodes(dialog, TextField.class).getFirst();
                 }
-                field.setText(catalog ? FIXTURE_ITEM : FIXTURE_TABLE);
+                field.setText(catalog ? FIXTURE_ITEM : command ? "PortableUiCommand" : FIXTURE_TABLE);
                 var button = (ButtonBase) dialog.lookupButton(ButtonType.OK);
                 if (button.isDisabled()) return false;
                 submitted = true;
@@ -106,6 +107,8 @@ class FxInventory {
                     for (var table : nodes(root, TableView.class)) {
                         if (table.getItems().toString().contains(FIXTURE_ITEM)) return true;
                     }
+                } else if (command) {
+                    if (stage.getTitle().contains("PortableUiCommand")) return true;
                 } else {
                     if (!selectedSql) {
                         Runnable navigate = find(root, new Action("tab", "SQL Preview"));
@@ -216,11 +219,13 @@ class FxInventory {
             if (form) {
                 if (!finishForm(app, windows)) return;
                 lines.addFirst("UI FORM PASS " + app + ": " + (app.equals("BECatalog")
-                        ? "created item and verified it in the catalog table" : "created a table and verified the SQL preview"));
+                        ? "created item and verified it in the catalog table"
+                        : app.equals("BEClassCommandDesigner") ? "renamed a command class and verified its window title"
+                        : "created a table and verified the SQL preview"));
             } else if (!complete && !lines.equals(before)
                     && System.nanoTime() - started > 800_000_000L) {
                 if (action.kind().equals("menu") || action.name().equals("Preflight")
-                        || action.name().equals("Daily to-do window")) {
+                        || action.name().equals("Daily to-do window") || action.name().equals("Class and Method")) {
                     complete = windows.size() > before.stream().filter(l -> l.startsWith("WINDOW ")).count();
                 } else {
                     String expected = action.name().equals("General Journal") ? "TAB General Journal" : "BUTTON Add";
