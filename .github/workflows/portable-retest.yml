@@ -25,4 +25,4 @@ jobs:
           python-version: '3.13'
       - name: Verify downloaded app workflows
         shell: bash
-        run: python retest.py
+        run: python retest.py BEUltimateFiler
